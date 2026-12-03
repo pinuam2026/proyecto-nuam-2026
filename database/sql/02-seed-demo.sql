@@ -1,4 +1,4 @@
--- datos iniciales de prueba para la demo del sistema nuam
+-- victor aguilera: datos iniciales de prueba para la demo del sistema nuam (entorno listo para las pruebas de matias y el equipo)
 -- se ejecuta despues de 01-schema.sql y no usa datos reales de personas
 
 insert into core.corredoras (id, codigo_corredora, razon_social, rut, pais) values

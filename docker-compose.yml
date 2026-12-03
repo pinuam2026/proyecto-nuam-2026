@@ -1,0 +1,81 @@
+# victor aguilera: orquestacion completa en docker (bd postgres, backend de engelberth, front de ignacio, nginx y tunel cloudflare)
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: nuam-db
+    environment:
+      POSTGRES_USER: ${DB_USER:-nuam}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-nuam_dev}
+      POSTGRES_DB: ${DB_NAME:-nuam}
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./database/sql:/docker-entrypoint-initdb.d
+      - nuam_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-nuam} -d ${DB_NAME:-nuam}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - nuam_red
+
+  backend:
+    build:
+      context: ./backend/backend
+    container_name: nuam-backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://${DB_USER:-nuam}:${DB_PASSWORD:-nuam_dev}@db:5432/${DB_NAME:-nuam}
+      DATABASE_ECHO: "false"
+      JWT_SECRET: ${JWT_SECRET:-nuam_clave_secreta_desarrollo_2025}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./logs:/app/logs
+    networks:
+      - nuam_red
+
+  frontend:
+    build:
+      context: ./frontend/nuam-frontend
+      args:
+        NEXT_PUBLIC_API_URL: /api/v1
+    container_name: nuam-frontend
+    depends_on:
+      - backend
+    ports:
+      - "3000:3000"
+    networks:
+      - nuam_red
+
+  nginx:
+    image: nginx:alpine
+    container_name: nuam-nginx
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - nuam_red
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: nuam-tunnel
+    command: tunnel --no-autoupdate --url http://nginx:80
+    depends_on:
+      - nginx
+    networks:
+      - nuam_red
+
+volumes:
+  nuam_data:
+
+networks:
+  nuam_red:
+    driver: bridge

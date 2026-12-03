@@ -15,7 +15,7 @@ type Props = {
   setSeleccionada: (c: CalificacionItem | null) => void;
 };
 
-// pantalla principal del mantenedor conectada al backend real
+// ignacio: pantalla principal del mantenedor, aca dejo los botones y filtros conectados al backend de engelberth
 export default function Mantenedor({
   go,
   toast,

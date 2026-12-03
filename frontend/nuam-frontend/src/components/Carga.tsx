@@ -23,7 +23,7 @@ type FilaPreview = {
   valores: string[];
 };
 
-// pantalla de carga masiva csv y conversor de pdf/txt a csv limpio
+// ignacio: dejo listos los botones de carga csv y conversor pdf/txt para que engelberth los procese en fastapi
 export default function Carga({ monto, go, toast, setResultadoCarga }: Props) {
   const [archivo, setArchivo] = useState<File | null>(null);
   const [filas, setFilas] = useState<FilaPreview[]>([]);

@@ -1,5 +1,4 @@
-# servicio para convertir archivos pdf, txt o csv desordenados al formato csv limpio de nuam
-# el usuario sube el archivo y descarga el csv listo para la carga masiva
+# engelberth: conversor de pdf o txt a csv limpio pedido para que el usuario descargue el archivo listo y lo suba al front de ignacio
 
 import csv
 import io

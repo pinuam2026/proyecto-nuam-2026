@@ -1,5 +1,5 @@
-# rutas crud del mantenedor de calificaciones tributarias
-# conecta con postgresql y registra cada cambio en auditoria.trazabilidad
+# engelberth: rutas crud del mantenedor para que ignacio las consuma desde nextjs
+# cada cambio se guarda en la bd de victor y deja registro en auditoria para las pruebas de matias
 
 from datetime import date, datetime
 from decimal import Decimal

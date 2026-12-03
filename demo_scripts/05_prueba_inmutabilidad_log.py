@@ -1,5 +1,4 @@
-# script de demo 05: intenta modificar y borrar registros de auditoria.trazabilidad
-# demuestra que el trigger de postgresql bloquea cualquier alteracion y deja advertencia en el log
+# matias kindermann (qa): prueba 05 para intentar alterar o borrar la tabla de auditoria de victor y confirmar que el trigger salta y deja alerta en el log
 
 from datetime import datetime
 from pathlib import Path

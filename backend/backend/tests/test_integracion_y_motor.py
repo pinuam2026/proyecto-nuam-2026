@@ -1,4 +1,4 @@
-# pruebas unitarias y de integracion del motor de calculo, conversor y api
+# matias kindermann (qa) junto a engelberth: pruebas unitarias del motor de calculo, conversor csv y seguridad de la api
 from decimal import Decimal
 from fastapi.testclient import TestClient
 

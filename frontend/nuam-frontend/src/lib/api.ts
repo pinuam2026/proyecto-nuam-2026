@@ -1,5 +1,4 @@
-// cliente http para hablar con el backend en fastapi
-// por defecto apunta al puerto 4000 donde corre uvicorn
+// ignacio: cliente http para conectar nuestras pantallas con los endpoints de engelberth en el puerto 4000 o por nginx
 
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1";

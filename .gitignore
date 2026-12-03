@@ -1,4 +1,4 @@
-﻿# archivos de entorno y secretos
+# archivos de entorno y secretos
 .env
 .env.local
 .env.*.local
@@ -18,8 +18,9 @@ out/
 dist/
 npm-debug.log*
 
-# logs locales
+# logs locales y documentacion interna
 logs/*.log
+docs/
 
 # configuracion local de herramientas
 .agents/

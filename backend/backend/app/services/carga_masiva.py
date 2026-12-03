@@ -1,5 +1,5 @@
-# servicio de carga masiva de archivos csv por factores o por montos
-# procesa fila por fila: guarda las validas y reporta las malas sin botar el lote
+# engelberth: servicio de carga masiva csv por factores o montos
+# valida fila por fila antes de guardar en las tablas de victor y deja el detalle si algo falla para qa de matias
 
 import csv
 import hashlib

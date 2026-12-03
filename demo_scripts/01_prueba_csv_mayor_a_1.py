@@ -1,5 +1,4 @@
-# script de demo 01: simula un archivo csv donde la suma de factores f8..f19 da mas de 1
-# debe rechazar la fila e informar el error sin guardar datos invalidos
+# matias kindermann (scrum master / qa): prueba 01 para verificar que la api de engelberth rechaza un csv con suma > 1 sin guardarlo en la bd de victor
 
 import json
 from pathlib import Path
