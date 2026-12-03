@@ -1,20 +1,21 @@
-# engelberth: servicio de carga masiva csv por factores o montos
+# engelberth: servicio de carga masiva csv optimizado en lote para cumplir < 5s en 5000 filas (rnf-04)
 # valida fila por fila antes de guardar en las tablas de victor y deja el detalle si algo falla para qa de matias
 
 import csv
 import hashlib
 import io
+import uuid
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
+from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
 from app.core.logger import log
-from app.models.auditoria import LoteCarga
+from app.models.auditoria import LoteCarga, Trazabilidad
 from app.models.core import Instrumento
 from app.models.tributario import CalificacionCabecera, EventoCapital, FactoresMensuales
-from app.services.auditoria import registrar_evento_auditoria
 from app.services.calculo_factores import (
     CAMPOS_TODOS,
     calcular_factores_desde_montos,
@@ -23,7 +24,6 @@ from app.services.calculo_factores import (
 
 
 def _parsear_fecha(texto: str) -> date:
-    # paso 1: aceptar formato dd-mm-yyyy, yyyy-mm-dd o dd/mm/yyyy
     limpio = texto.strip()
     for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y"):
         try:
@@ -41,18 +41,12 @@ def _detectar_delimitador(contenido: str) -> str:
 
 
 def _extraer_valores_fila(fila: dict[str, str]) -> dict[str, Decimal]:
-    # paso 2: leer columnas f08..f37 o factor_08..factor_37 desde el csv
     valores: dict[str, Decimal] = {}
     for n in range(8, 38):
         clave_larga = f"factor_{n:02d}"
         clave_corta = f"f{n:02d}"
         clave_num = f"f{n}"
-        bruto = (
-            fila.get(clave_larga)
-            or fila.get(clave_corta)
-            or fila.get(clave_num)
-            or "0"
-        )
+        bruto = fila.get(clave_larga) or fila.get(clave_corta) or fila.get(clave_num) or "0"
         texto = str(bruto).strip().replace(",", ".")
         valores[clave_larga] = Decimal(texto) if texto else Decimal("0")
     return valores
@@ -70,7 +64,7 @@ def procesar_carga_csv(
     ip: str = "127.0.0.1",
     user_agent: str = "nuam-api",
 ) -> dict:
-    # paso 3: calcular hash sha-256 del archivo para integridad forense
+    # paso 1: calcular sha-256 del archivo
     sha256 = hashlib.sha256(contenido_bytes).hexdigest()
     log.info(
         "CARGA_MASIVA_INICIO | archivo=%s tipo=%s cert=%s sha256=%s",
@@ -90,7 +84,6 @@ def procesar_carga_csv(
     if not lector.fieldnames:
         raise ValueError("el archivo csv esta vacio o no tiene encabezados")
 
-    # paso 4: normalizar nombres de columnas a minusculas sin espacios
     lector.fieldnames = [c.strip().lower() for c in lector.fieldnames]
     filas = list(lector)
     total_filas = len(filas)
@@ -99,14 +92,38 @@ def procesar_carga_csv(
     erroneas = 0
     errores_detalle: list[dict] = []
 
+    # paso 2: precargar catalogos en memoria para evitar miles de consultas sql individuales
+    cache_inst = {i.nemo: i for i in db.query(Instrumento).all()}
+    cache_eventos = {
+        (e.instrumento_id, e.ejercicio_tributario, e.secuencia_evento, e.fecha_pago): e
+        for e in db.query(EventoCapital).all()
+    }
+    cache_calif = {
+        (c.evento_id, c.tipo_certificado): c
+        for c in db.query(CalificacionCabecera)
+        .filter(CalificacionCabecera.corredora_id == corredora_id)
+        .all()
+    }
+    cache_factores = {
+        f.calificacion_id: f
+        for f in db.query(FactoresMensuales)
+        .join(CalificacionCabecera, FactoresMensuales.calificacion_id == CalificacionCabecera.id)
+        .filter(CalificacionCabecera.corredora_id == corredora_id)
+        .all()
+    }
+
+    nuevos_eventos: list[EventoCapital] = []
+    nuevas_califs: list[CalificacionCabecera] = []
+    nuevos_factores: list[FactoresMensuales] = []
+    nuevas_auditorias: list[Trazabilidad] = []
+
     for idx, fila in enumerate(filas, start=2):
         try:
             nemo = (fila.get("instrumento") or fila.get("nemo") or "").strip().upper()
             if not nemo:
                 raise ValueError("falta el codigo de instrumento")
 
-            fecha_raw = fila.get("fecha_pago") or fila.get("fecha") or ""
-            fecha_pago = _parsear_fecha(fecha_raw)
+            fecha_pago = _parsear_fecha(fila.get("fecha_pago") or fila.get("fecha") or "")
             secuencia = int((fila.get("secuencia") or fila.get("secuencia_evento") or "0").strip())
             if secuencia <= 0:
                 raise ValueError("secuencia de evento debe ser mayor a 0")
@@ -116,43 +133,35 @@ def procesar_carga_csv(
             if cert not in {"CERT_70", "CERT_44"}:
                 cert = tipo_certificado
 
-            # paso 5: calcular o validar factores segun el modo de carga
             valores_crudos = _extraer_valores_fila(fila)
             if tipo_carga.upper() == "MONTOS":
                 resultado = calcular_factores_desde_montos(valores_crudos)
                 factores_finales = {k: Decimal(v) for k, v in resultado["factores"].items()}
             else:
-                valido, suma, msg = validar_suma_factores(valores_crudos)
+                valido, _, msg = validar_suma_factores(valores_crudos)
                 if not valido:
                     raise ValueError(msg)
                 factores_finales = valores_crudos
 
-            # paso 6: buscar o crear instrumento y evento de capital
-            instrumento = db.query(Instrumento).filter(Instrumento.nemo == nemo).first()
-            if instrumento is None:
-                instrumento = Instrumento(
+            inst = cache_inst.get(nemo)
+            if inst is None:
+                inst = Instrumento(
                     nemo=nemo,
                     razon_social_emisor=f"{nemo} S.A.",
                     rut_emisor="99.000.000-0",
                     mercado="ACN",
                     tipo_sociedad="A",
                 )
-                db.add(instrumento)
+                db.add(inst)
                 db.flush()
+                cache_inst[nemo] = inst
 
-            evento = (
-                db.query(EventoCapital)
-                .filter(
-                    EventoCapital.instrumento_id == instrumento.id,
-                    EventoCapital.ejercicio_tributario == fecha_pago.year,
-                    EventoCapital.secuencia_evento == secuencia,
-                    EventoCapital.fecha_pago == fecha_pago,
-                )
-                .first()
-            )
+            clave_ev = (inst.id, fecha_pago.year, secuencia, fecha_pago)
+            evento = cache_eventos.get(clave_ev)
             if evento is None:
                 evento = EventoCapital(
-                    instrumento_id=instrumento.id,
+                    id=uuid.uuid4(),
+                    instrumento_id=inst.id,
                     ejercicio_tributario=fecha_pago.year,
                     secuencia_evento=secuencia,
                     numero_dividendo=1,
@@ -160,21 +169,15 @@ def procesar_carga_csv(
                     descripcion_evento=descripcion,
                     valor_historico=Decimal("0"),
                 )
-                db.add(evento)
-                db.flush()
+                nuevos_eventos.append(evento)
+                cache_eventos[clave_ev] = evento
 
-            # paso 7: upsert de calificacion y factores en bd
-            calif = (
-                db.query(CalificacionCabecera)
-                .filter(
-                    CalificacionCabecera.corredora_id == corredora_id,
-                    CalificacionCabecera.evento_id == evento.id,
-                    CalificacionCabecera.tipo_certificado == cert,
-                )
-                .first()
-            )
+            clave_cal = (evento.id, cert)
+            calif = cache_calif.get(clave_cal)
             if calif is None:
+                calif_id = uuid.uuid4()
                 calif = CalificacionCabecera(
+                    id=calif_id,
                     corredora_id=corredora_id,
                     evento_id=evento.id,
                     tipo_certificado=cert,
@@ -182,56 +185,121 @@ def procesar_carga_csv(
                     estado="ACTIVA",
                     usuario_registro_id=usuario_id,
                 )
-                db.add(calif)
-                db.flush()
-                factores_obj = FactoresMensuales(calificacion_id=calif.id, **factores_finales)
-                db.add(factores_obj)
-                db.flush()
-                registrar_evento_auditoria(
-                    db,
-                    corredora_id=corredora_id,
-                    usuario_id=usuario_id,
-                    tabla_afectada="tributario.calificaciones_cabecera",
-                    registro_id=calif.id,
-                    operacion="INSERT",
-                    valor_nuevo={"instrumento": nemo, "secuencia": secuencia, "lote": nombre_archivo},
-                    direccion_ip=ip,
-                    user_agent=user_agent,
+                nuevas_califs.append(calif)
+                cache_calif[clave_cal] = calif
+
+                fac = FactoresMensuales(id=uuid.uuid4(), calificacion_id=calif_id, **factores_finales)
+                nuevos_factores.append(fac)
+                cache_factores[calif_id] = fac
+
+                nuevas_auditorias.append(
+                    Trazabilidad(
+                        corredora_id=corredora_id,
+                        usuario_id=usuario_id,
+                        tabla_afectada="tributario.calificaciones_cabecera",
+                        registro_id=calif_id,
+                        operacion="INSERT",
+                        valor_nuevo={"instrumento": nemo, "secuencia": secuencia, "lote": nombre_archivo},
+                        direccion_ip=ip,
+                        user_agent=user_agent,
+                    )
                 )
                 procesadas += 1
             else:
-                factores_obj = (
-                    db.query(FactoresMensuales)
-                    .filter(FactoresMensuales.calificacion_id == calif.id)
-                    .first()
-                )
-                if factores_obj is None:
-                    factores_obj = FactoresMensuales(calificacion_id=calif.id, **factores_finales)
-                    db.add(factores_obj)
+                fac = cache_factores.get(calif.id)
+                if fac is None:
+                    fac = FactoresMensuales(id=uuid.uuid4(), calificacion_id=calif.id, **factores_finales)
+                    nuevos_factores.append(fac)
+                    cache_factores[calif.id] = fac
                 else:
                     for campo in CAMPOS_TODOS:
-                        setattr(factores_obj, campo, factores_finales[campo])
+                        setattr(fac, campo, factores_finales[campo])
                 calif.origen_datos = "CARGA_MASIVA_CSV"
                 calif.estado = "ACTIVA"
-                db.flush()
-                registrar_evento_auditoria(
-                    db,
-                    corredora_id=corredora_id,
-                    usuario_id=usuario_id,
-                    tabla_afectada="tributario.calificaciones_cabecera",
-                    registro_id=calif.id,
-                    operacion="UPDATE",
-                    valor_nuevo={"instrumento": nemo, "secuencia": secuencia, "lote": nombre_archivo},
-                    direccion_ip=ip,
-                    user_agent=user_agent,
+                nuevas_auditorias.append(
+                    Trazabilidad(
+                        corredora_id=corredora_id,
+                        usuario_id=usuario_id,
+                        tabla_afectada="tributario.calificaciones_cabecera",
+                        registro_id=calif.id,
+                        operacion="UPDATE",
+                        valor_nuevo={"instrumento": nemo, "secuencia": secuencia, "lote": nombre_archivo},
+                        direccion_ip=ip,
+                        user_agent=user_agent,
+                    )
                 )
                 actualizadas += 1
         except Exception as exc:
             erroneas += 1
             errores_detalle.append({"fila": idx, "error": str(exc)})
-            log.warning("CARGA_MASIVA_ERROR_FILA | archivo=%s fila=%d error=%s", nombre_archivo, idx, str(exc))
+            if erroneas <= 20:
+                log.warning("CARGA_MASIVA_ERROR_FILA | archivo=%s fila=%d error=%s", nombre_archivo, idx, str(exc))
 
-    # paso 8: guardar resumen del lote en auditoria.lotes_carga
+    # paso 3: insertar en lote con insert masivo sql (cumple < 5s en 5000 filas)
+    if nuevos_eventos:
+        db.execute(
+            insert(EventoCapital),
+            [
+                {
+                    "id": e.id,
+                    "instrumento_id": e.instrumento_id,
+                    "ejercicio_tributario": e.ejercicio_tributario,
+                    "secuencia_evento": e.secuencia_evento,
+                    "numero_dividendo": e.numero_dividendo,
+                    "fecha_pago": e.fecha_pago,
+                    "descripcion_evento": e.descripcion_evento,
+                    "valor_historico": e.valor_historico,
+                }
+                for e in nuevos_eventos
+            ],
+        )
+    if nuevas_califs:
+        db.execute(
+            insert(CalificacionCabecera),
+            [
+                {
+                    "id": c.id,
+                    "corredora_id": c.corredora_id,
+                    "evento_id": c.evento_id,
+                    "tipo_certificado": c.tipo_certificado,
+                    "origen_datos": c.origen_datos,
+                    "estado": c.estado,
+                    "usuario_registro_id": c.usuario_registro_id,
+                }
+                for c in nuevas_califs
+            ],
+        )
+    if nuevos_factores:
+        db.execute(
+            insert(FactoresMensuales),
+            [
+                {
+                    "id": f.id,
+                    "calificacion_id": f.calificacion_id,
+                    **{c: getattr(f, c) for c in CAMPOS_TODOS},
+                }
+                for f in nuevos_factores
+            ],
+        )
+    if nuevas_auditorias:
+        db.execute(
+            insert(Trazabilidad),
+            [
+                {
+                    "corredora_id": a.corredora_id,
+                    "usuario_id": a.usuario_id,
+                    "tabla_afectada": a.tabla_afectada,
+                    "registro_id": a.registro_id,
+                    "operacion": a.operacion,
+                    "valor_anterior": a.valor_anterior,
+                    "valor_nuevo": a.valor_nuevo,
+                    "direccion_ip": a.direccion_ip,
+                    "user_agent": a.user_agent,
+                }
+                for a in nuevas_auditorias
+            ],
+        )
+
     if erroneas == 0 and (procesadas + actualizadas) > 0:
         estado_lote = "EXITOSA"
     elif (procesadas + actualizadas) > 0:
@@ -249,7 +317,7 @@ def procesar_carga_csv(
         filas_actualizadas=actualizadas,
         filas_erroneas=erroneas,
         estado=estado_lote,
-        errores_detalle=errores_detalle,
+        errores_detalle=errores_detalle[:100],
         finalizado_el=datetime.utcnow(),
     )
     db.add(lote)

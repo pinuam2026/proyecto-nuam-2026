@@ -90,6 +90,7 @@ def listar_calificaciones(
     origen: str | None = Query(default=None),
     fuente: str | None = Query(default=None),
     ejercicio: int | None = Query(default=None),
+    limite: int = Query(default=200, ge=1, le=1000),
     ctx: dict = Depends(obtener_contexto_usuario),
     db: Session = Depends(get_db),
 ):
@@ -104,6 +105,7 @@ def listar_calificaciones(
             CalificacionCabecera.estado != "ANULADA",
         )
         .order_by(CalificacionCabecera.creado_el.desc())
+        .limit(limite)
         .all()
     )
 
