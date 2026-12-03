@@ -15,19 +15,19 @@ router = APIRouter(prefix="/cargas-masivas", tags=["Cargas masivas"])
 
 
 @router.post("/")
-async def cargar_archivo(
+def cargar_archivo(
     archivo: UploadFile = File(...),
     tipo_carga: str = Form("FACTORES"),
     tipo_certificado: str = Form("CERT_70"),
     ctx: dict = Depends(requerir_roles("OPERADOR_CORREDORA", "ADMIN_SISTEMA")),
     db: Session = Depends(get_db),
 ):
-    # paso 1: leer archivo subido y procesarlo fila por fila
+    # paso 1: usar funcion sincronica (def) para que fastapi la corra en hilo aparte y no bloquee el login de otros operadores
     nombre = archivo.filename or "carga.csv"
     if not nombre.lower().endswith(".csv"):
         raise HTTPException(status_code=422, detail="el archivo debe tener extension .csv")
 
-    contenido = await archivo.read()
+    contenido = archivo.file.read()
     try:
         resultado = procesar_carga_csv(
             db,
