@@ -43,20 +43,64 @@ export type RegistroAuditoria = {
   fecha_evento: string;
 };
 
-// paso 1: helper para enviar peticiones json y manejar errores del backend
+export type ResumenReportes = {
+  calificaciones_activas: number;
+  lotes_carga: number;
+  eventos_auditoria: number;
+};
+
+export type SesionUsuario = {
+  token: string;
+  correo: string;
+  rol: string;
+};
+
+let _tokenActual: string | null = null;
+
+export function setTokenSesion(token: string | null) {
+  _tokenActual = token;
+}
+
+// paso 1: helper para enviar peticiones json con token jwt si hay sesion iniciada
 async function pedir<T>(ruta: string, opciones?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(opciones?.headers as Record<string, string> | undefined),
+  };
+  if (_tokenActual) {
+    headers["Authorization"] = `Bearer ${_tokenActual}`;
+  }
   const res = await fetch(`${API_URL}${ruta}`, {
     ...opciones,
-    headers: {
-      "Content-Type": "application/json",
-      ...(opciones?.headers ?? {}),
-    },
+    headers,
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.detail || `error http ${res.status}`);
   }
   return res.json();
+}
+
+export async function loginUsuario(correo: string, password: string) {
+  return pedir<{
+    mfa_requerido: boolean;
+    mfa_token?: string;
+    access_token?: string;
+  }>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ correo, password }),
+  });
+}
+
+export async function verificarMfaUsuario(mfa_token: string, codigo_mfa: string) {
+  return pedir<{
+    access_token: string;
+    token_type: string;
+    rol: string;
+  }>("/auth/mfa/verify", {
+    method: "POST",
+    body: JSON.stringify({ mfa_token, codigo_mfa }),
+  });
 }
 
 export async function listarCalificaciones(origen?: string, fuente?: string) {
@@ -116,14 +160,20 @@ export async function subirCargaCsv(
   archivo: File,
   tipoCarga: "FACTORES" | "MONTOS"
 ): Promise<ResultadoCarga> {
-  // paso 2: enviar archivo multipart al endpoint de cargas masivas
+  // paso 2: enviar archivo multipart al endpoint de cargas masivas con token si existe
   const form = new FormData();
   form.append("archivo", archivo);
   form.append("tipo_carga", tipoCarga);
   form.append("tipo_certificado", "CERT_70");
 
+  const headers: Record<string, string> = {};
+  if (_tokenActual) {
+    headers["Authorization"] = `Bearer ${_tokenActual}`;
+  }
+
   const res = await fetch(`${API_URL}/cargas-masivas/`, {
     method: "POST",
+    headers,
     body: form,
   });
   if (!res.ok) {
@@ -151,4 +201,8 @@ export async function convertirArchivoACsvLimpio(archivo: File): Promise<Blob> {
 
 export async function listarAuditoria() {
   return pedir<{ total: number; items: RegistroAuditoria[] }>("/auditoria/");
+}
+
+export async function obtenerResumenReportes() {
+  return pedir<ResumenReportes>("/reportes/resumen");
 }
