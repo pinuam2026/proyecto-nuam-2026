@@ -1,6 +1,7 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  obtenerEventosEnVivo,
   setTokenSesion,
   type CalificacionItem,
   type ResultadoCarga,
@@ -19,6 +20,13 @@ import Montos from "@/components/Montos";
 import Reportes from "@/components/Reportes";
 import Resultado from "@/components/Resultado";
 
+type AlertaPush = {
+  id: number;
+  titulo: string;
+  texto: string;
+  tipo: "ok" | "warn" | "crit";
+};
+
 const PANTALLAS: [string, string, string][] = [
   ["mant", "Mantenedor", "Filtros por origen, fuente y periodo; grilla conectada a PostgreSQL."],
   ["ing", "Ingresar calificación", "Datos mínimos de la nueva calificación tributaria."],
@@ -33,7 +41,7 @@ const PANTALLAS: [string, string, string][] = [
   ["fmt", "Formato de archivo", "Guía de columnas oficiales del CSV de carga masiva."],
 ];
 
-// ignacio: componente raiz que coordina sesion login/mfa y todas las pantallas del sistema
+// ignacio: componente raiz con sesion login/mfa, pantallas conectadas y alertas push-up en vivo
 export default function Home() {
   const [sesion, setSesion] = useState<SesionUsuario | null>(null);
   const [pantalla, setPantalla] = useState("mant");
@@ -48,7 +56,47 @@ export default function Home() {
     secuencia: "100000901",
   });
   const [msg, setMsg] = useState("");
+  const [alertas, setAlertas] = useState<AlertaPush[]>([]);
+  const cursorLogRef = useRef<number>(-1);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const pushAlerta = (titulo: string, texto: string, tipo: "ok" | "warn" | "crit") => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    setAlertas((prev) => [...prev.slice(-3), { id, titulo, texto, tipo }]);
+    setTimeout(() => {
+      setAlertas((prev) => prev.filter((a) => a.id !== id));
+    }, 9000);
+  };
+
+  // paso 1: escuchar eventos nuevos del log del servidor para mostrar ventanas push-up en directo
+  useEffect(() => {
+    if (!sesion) return;
+    let activo = true;
+    const revisarLogs = async () => {
+      try {
+        const res = await obtenerEventosEnVivo(cursorLogRef.current);
+        if (!activo) return;
+        cursorLogRef.current = res.total_lineas;
+        res.eventos.forEach((ev) => {
+          if (ev.nivel === "CRITICAL") {
+            pushAlerta("ALERTA DE SEGURIDAD (WORM)", ev.mensaje, "crit");
+          } else if (ev.nivel === "WARNING") {
+            pushAlerta("VALIDACION / RECHAZO", ev.mensaje, "warn");
+          } else {
+            pushAlerta("EVENTO EN VIVO", ev.mensaje, "ok");
+          }
+        });
+      } catch {
+        // ignorar si el servidor esta reiniciando
+      }
+    };
+    revisarLogs();
+    const idInt = setInterval(revisarLogs, 2500);
+    return () => {
+      activo = false;
+      clearInterval(idInt);
+    };
+  }, [sesion]);
 
   const go = (s: string) => {
     setPantalla(s);
@@ -63,6 +111,7 @@ export default function Home() {
     setTokenSesion(null);
     setSesion(null);
     setPantalla("mant");
+    cursorLogRef.current = -1;
     toast("Sesion cerrada");
   };
   const nota = PANTALLAS.find((p) => p[0] === pantalla)?.[2];
@@ -165,6 +214,24 @@ export default function Home() {
         )}
       </main>
       <div className={`toast ${msg ? "show" : ""}`}>{msg}</div>
+      {alertas.length > 0 && (
+        <div className="push-stack">
+          {alertas.map((a) => (
+            <div key={a.id} className={`push-card ${a.tipo}`}>
+              <div className="push-head">
+                <span>{a.titulo}</span>
+                <button
+                  className="push-close"
+                  onClick={() => setAlertas((prev) => prev.filter((x) => x.id !== a.id))}
+                >
+                  x
+                </button>
+              </div>
+              <div className="push-body">{a.texto}</div>
+            </div>
+          ))}
+        </div>
+      )}
     </>
   );
 }

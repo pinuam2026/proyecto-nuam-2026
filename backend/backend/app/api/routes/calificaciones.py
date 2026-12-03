@@ -70,6 +70,8 @@ def _serializar_calificacion(
         "origen": origen_ui,
         "fuente": fuente_ui,
         "isfut": "S" if Decimal(factores_dict["factor_15"]) > 0 else "N",
+        "creadoEl": calif.creado_el.isoformat() if calif.creado_el else "",
+        "actualizadoEl": calif.actualizado_el.isoformat() if calif.actualizado_el else "",
         "factores": factores_dict,
     }
 

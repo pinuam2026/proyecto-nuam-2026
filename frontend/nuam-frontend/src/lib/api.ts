@@ -17,6 +17,8 @@ export type CalificacionItem = {
   origen: string;
   fuente: string;
   isfut: string;
+  creadoEl?: string;
+  actualizadoEl?: string;
   factores: Record<string, string>;
 };
 
@@ -205,4 +207,18 @@ export async function listarAuditoria() {
 
 export async function obtenerResumenReportes() {
   return pedir<ResumenReportes>("/reportes/resumen");
+}
+
+export type EventoVivo = {
+  indice: number;
+  fecha: string;
+  nivel: string;
+  modulo: string;
+  mensaje: string;
+};
+
+export async function obtenerEventosEnVivo(desde: number) {
+  return pedir<{ total_lineas: number; eventos: EventoVivo[] }>(
+    `/auditoria/eventos-vivo?desde=${desde}`
+  );
 }

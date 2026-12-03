@@ -1,15 +1,59 @@
-# rutas de consulta de auditoria forense (solo lectura)
+# engelberth: rutas de consulta de auditoria forense y eventos en vivo para las alertas del front
 
-from uuid import UUID
-
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.logger import LOG_FILE
 from app.core.security import obtener_contexto_usuario
 from app.models.auditoria import Trazabilidad
 
 router = APIRouter(prefix="/auditoria", tags=["Auditoria"])
+
+
+@router.get("/eventos-vivo")
+def eventos_en_vivo(desde: int = Query(default=-1)):
+    # paso 1: leer lineas nuevas del archivo de log para disparar alertas push-up en el navegador
+    if not LOG_FILE.exists():
+        return {"total_lineas": 0, "eventos": []}
+
+    lineas = LOG_FILE.read_text(encoding="utf-8", errors="ignore").splitlines()
+    total = len(lineas)
+    if desde < 0 or desde > total:
+        return {"total_lineas": total, "eventos": []}
+
+    nuevas = lineas[desde:]
+    eventos = []
+    for idx, linea in enumerate(nuevas, start=desde):
+        partes = [p.strip() for p in linea.split("|", 3)]
+        if len(partes) < 4:
+            continue
+        fecha, nivel, modulo, mensaje = partes
+        # filtrar solo eventos relevantes para mostrar alerta visual en pantalla
+        if any(
+            k in mensaje
+            for k in (
+                "CARGA_MASIVA_FIN",
+                "CARGA_MASIVA_ERROR_FILA",
+                "INGRESO_MANUAL_OK",
+                "INGRESO_MANUAL_RECHAZADO",
+                "MODIFICAR_OK",
+                "ELIMINAR_OK",
+                "INTENTO_ALTERACION",
+                "LOGIN_BLOQUEADO",
+                "CONVERSOR_CSV",
+            )
+        ):
+            eventos.append(
+                {
+                    "indice": idx,
+                    "fecha": fecha,
+                    "nivel": nivel,
+                    "modulo": modulo,
+                    "mensaje": mensaje,
+                }
+            )
+    return {"total_lineas": total, "eventos": eventos}
 
 
 @router.get("/")
@@ -18,7 +62,7 @@ def listar_registros(
     ctx: dict = Depends(obtener_contexto_usuario),
     db: Session = Depends(get_db),
 ):
-    # paso 1: listar los eventos mas recientes de auditoria.trazabilidad
+    # paso 2: listar los eventos mas recientes de auditoria.trazabilidad
     filas = (
         db.query(Trazabilidad)
         .filter(Trazabilidad.corredora_id == ctx["corredora_id"])
