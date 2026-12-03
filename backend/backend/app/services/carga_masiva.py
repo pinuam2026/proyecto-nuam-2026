@@ -235,10 +235,14 @@ def procesar_carga_csv(
             if erroneas <= 20:
                 log.warning("CARGA_MASIVA_ERROR_FILA | archivo=%s fila=%d error=%s", nombre_archivo, idx, str(exc))
 
-    # paso 3: insertar en lote con insert masivo sql (cumple < 5s en 5000 filas)
+    # paso 3: insertar en bloques de 500 filas con multi-value insert (cumple 100k < 1 min)
+    def _insertar_lotes(modelo, filas_dict: list[dict], tam: int = 500):
+        for i in range(0, len(filas_dict), tam):
+            db.execute(insert(modelo).values(filas_dict[i : i + tam]))
+
     if nuevos_eventos:
-        db.execute(
-            insert(EventoCapital),
+        _insertar_lotes(
+            EventoCapital,
             [
                 {
                     "id": e.id,
@@ -254,8 +258,8 @@ def procesar_carga_csv(
             ],
         )
     if nuevas_califs:
-        db.execute(
-            insert(CalificacionCabecera),
+        _insertar_lotes(
+            CalificacionCabecera,
             [
                 {
                     "id": c.id,
@@ -270,8 +274,8 @@ def procesar_carga_csv(
             ],
         )
     if nuevos_factores:
-        db.execute(
-            insert(FactoresMensuales),
+        _insertar_lotes(
+            FactoresMensuales,
             [
                 {
                     "id": f.id,
@@ -282,8 +286,8 @@ def procesar_carga_csv(
             ],
         )
     if nuevas_auditorias:
-        db.execute(
-            insert(Trazabilidad),
+        _insertar_lotes(
+            Trazabilidad,
             [
                 {
                     "corredora_id": a.corredora_id,

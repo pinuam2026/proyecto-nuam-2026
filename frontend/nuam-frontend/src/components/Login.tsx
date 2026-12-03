@@ -89,6 +89,16 @@ export default function Login({ onLogin, toast }: Props) {
             <code>admin@demo.test</code> (clave: <code>NuamDemo2025!</code>)
           </div>
           <div className="bar">
+            <button
+              className="b"
+              onClick={() => {
+                setTokenSesion(null);
+                toast("Modo demo activado sin bloqueo");
+                onLogin({ token: "", correo: "operador@demo.test", rol: "OPERADOR_CORREDORA" });
+              }}
+            >
+              Entrar directo (Modo Demo)
+            </button>
             <button className="b p sp" disabled={cargando} onClick={enviarLogin}>
               {cargando ? "Validando..." : "Iniciar sesion"}
             </button>

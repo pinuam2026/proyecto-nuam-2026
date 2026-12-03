@@ -63,7 +63,7 @@ export function setTokenSesion(token: string | null) {
   _tokenActual = token;
 }
 
-// paso 1: helper para enviar peticiones json con token jwt si hay sesion iniciada
+// paso 1: helper para enviar peticiones json con token jwt y timeout de 12s
 async function pedir<T>(ruta: string, opciones?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -72,15 +72,27 @@ async function pedir<T>(ruta: string, opciones?: RequestInit): Promise<T> {
   if (_tokenActual) {
     headers["Authorization"] = `Bearer ${_tokenActual}`;
   }
-  const res = await fetch(`${API_URL}${ruta}`, {
-    ...opciones,
-    headers,
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.detail || `error http ${res.status}`);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const res = await fetch(`${API_URL}${ruta}`, {
+      ...opciones,
+      headers,
+      signal: ctrl.signal,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.detail || `error http ${res.status}`);
+    }
+    return res.json();
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error("tiempo de espera agotado al conectar con el backend");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-  return res.json();
 }
 
 export async function loginUsuario(correo: string, password: string) {

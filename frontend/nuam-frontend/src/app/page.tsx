@@ -38,12 +38,17 @@ const PANTALLAS: [string, string, string][] = [
   ["res", "Resultado de carga", "Resumen del último lote procesado y descarga de errores."],
   ["rep", "Reportes", "Resumen operacional por fuente de ingreso y eventos registrados."],
   ["aud", "Auditoría WORM", "Bitácora inmutable de operaciones protegida por trigger en PostgreSQL."],
+  ["log", "Acceso / Login", "Inicio de sesión con clave y segundo factor MFA."],
   ["fmt", "Formato de archivo", "Guía de columnas oficiales del CSV de carga masiva."],
 ];
 
-// ignacio: componente raiz con sesion login/mfa, pantallas conectadas y alertas push-up en vivo
+// ignacio: componente raiz con navegacion libre, login separado y alertas push-up en vivo
 export default function Home() {
-  const [sesion, setSesion] = useState<SesionUsuario | null>(null);
+  const [sesion, setSesion] = useState<SesionUsuario | null>({
+    token: "",
+    correo: "operador@demo.test",
+    rol: "OPERADOR_CORREDORA",
+  });
   const [pantalla, setPantalla] = useState("mant");
   const [montos, setMontos] = useState<string[]>(FACTORES.map(() => ""));
   const [factores, setFactores] = useState<string[]>(FACTORES.map(() => "0.00000000"));
@@ -209,6 +214,15 @@ export default function Home() {
             )}
             {pantalla === "rep" && <Reportes go={go} toast={toast} />}
             {pantalla === "aud" && <Auditoria go={go} toast={toast} />}
+            {pantalla === "log" && (
+              <Login
+                onLogin={(s) => {
+                  setSesion(s);
+                  go("mant");
+                }}
+                toast={toast}
+              />
+            )}
             {pantalla === "fmt" && <Formato />}
           </>
         )}
