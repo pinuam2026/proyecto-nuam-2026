@@ -1,0 +1,10 @@
+fastapi==0.165.0
+uvicorn[standard]
+python-multipart
+pytest
+httpx
+email-validator
+SQLAlchemy>=2.0,<3.0
+psycopg[binary]>=3.2,<4.0
+
+pypdf

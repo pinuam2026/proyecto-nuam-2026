@@ -1,0 +1,29 @@
+﻿# archivos de entorno y secretos
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# python y entornos virtuales
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# node y nextjs
+node_modules/
+.next/
+out/
+dist/
+npm-debug.log*
+
+# logs locales
+logs/*.log
+
+# configuracion local de herramientas
+.agents/
+AGENTS.md
+CLAUDE.md
+.DS_Store
+Thumbs.db
